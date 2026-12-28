@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "id": "skip-hire-worksites",
+  "title": "Chantiers à démarcher pour un loueur de bennes",
+  "from": ["dechets/chantiers"],
+  "group": "site",
+  "near_km": 30,
+  "rules": [
+    { "when": { "type": "demolition" }, "points": 35, "reason": "une démolition sort beaucoup de gravats" },
+    { "when": { "type": "premises", "size": { "min": 5000 } }, "points": 20, "reason": "c’est un grand chantier", "set": "size" },
+    { "when": { "type": "housing", "size": { "min": 50 } }, "points": 20, "reason": "c’est un grand chantier", "set": "size" },
+    { "when": { "begun": true, "age_days": { "max": 90 } }, "points": 25, "reason": "il a commencé il y a moins de 3 mois", "set": "age" },
+    { "when": { "begun": false, "age_days": { "max": 90 } }, "points": 20, "reason": "le permis a moins de 3 mois", "set": "age" },
+    { "when": { "begun": false, "age_days": { "max": 180 } }, "points": 10, "reason": "le permis a moins de 6 mois", "set": "age" },
+    { "when": { "distance_km": { "max": 10 } }, "points": 20, "reason": "il est à moins de 10 km", "set": "distance" },
+    { "when": { "distance_km": { "max": 25 } }, "points": 10, "reason": "il est à moins de 25 km", "set": "distance" }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "name": "prospection",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Finds customers and suppliers in public registers, ranks them and says why. It contacts no one.",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "exports": "./src/index.js",
+  "bin": { "prospection": "bin/prospection.js" },
+  "scripts": { "test": "node --test test/*.test.js" }
+}
