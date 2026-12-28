@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "id": "waste-partners",
+  "title": "Entreprises qui reprennent ou traitent des déchets",
+  "from": ["dechets/entreprises", "transport/entreprises"],
+  "group": "company",
+  "near_km": 50,
+  "keep": [{ "type": ["treatment", "recovery"] }],
+  "rules": [
+    { "when": { "type": "recovery" }, "points": 25, "reason": "elle récupère des matières triées" },
+    { "when": { "type": "treatment" }, "points": 20, "reason": "elle traite des déchets" },
+    { "when": { "establishments": { "min": 2 } }, "points": 10, "reason": "elle a plusieurs sites" },
+    { "when": { "community_copies": { "min": 5 } }, "points": 15, "reason": "elle est inscrite comme transporteur, avec au moins 5 copies de licence" },
+    { "when": { "company_age_days": { "max": 365 } }, "points": -10, "reason": "elle a moins d’un an" },
+    { "when": { "distance_km": { "max": 15 } }, "points": 20, "reason": "elle est à moins de 15 km", "set": "distance" },
+    { "when": { "distance_km": { "max": 30 } }, "points": 10, "reason": "elle est à moins de 30 km", "set": "distance" }
+  ]
+}
