@@ -37,11 +37,16 @@ treat waste. How to write one, and what an app calls: [docs/api.md](docs/api.md)
 - The rules on calls are a reading, not legal advice: a lawyer has to confirm them before a real use. The limit of four calls a month
   comes from an older program and was not read again.
 - The duty to inform a company's contact (GDPR, article 14) belongs to the app: this library sends nothing.
-- Aqueduc's licence is noncommercial. Its owner has to grant the right to use it in a paid app.
+- Aqueduc's licence is noncommercial: a paid app needs a line in its
+  [COMMERCIAL-USE.md](https://github.com/RoJLD/aqueduc/blob/main/COMMERCIAL-USE.md).
 - How long to keep follow-ups, refusals and the log of checked calls is not decided. `forget(account)` erases them all.
 - Alsace-Moselle and overseas holidays are not known.
 - `dechets/sites` is not read: its lines have no company number, so a refusal could not be remembered.
-- No licence yet: all rights reserved.
 
 `data/communes.json`: the centre of each commune, from geo.api.gouv.fr (Licence Ouverte), read on 2026-12-28; `node tools/communes.mjs`
 writes it again. The worksite weights are those of [UberWaste](https://github.com/RoJLD/uberwaste).
+
+## Licence
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md): free for any noncommercial purpose. A paid use needs a commercial licence first
+([NOTICE](NOTICE)). It covers the code; the data keep the terms of their sources.
