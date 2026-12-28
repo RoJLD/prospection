@@ -11,8 +11,8 @@ CREATE TABLE IF NOT EXISTS prospection_records (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS prospection_records_siren ON prospection_records(siren);
 CREATE TABLE IF NOT EXISTS prospection_lists (topic TEXT PRIMARY KEY, written_at TEXT NOT NULL, loaded_at INTEGER NOT NULL, rows INTEGER NOT NULL) STRICT;
--- What the official register says: 1, the company refuses to be prospected. NULL: it never said. answered: the day of that answer; checked: the last day it was asked.
-CREATE TABLE IF NOT EXISTS prospection_oppositions (siren TEXT PRIMARY KEY, opposed INTEGER CHECK (opposed IN (0,1)), answered TEXT NOT NULL, checked TEXT NOT NULL) STRICT;
+-- What the official register says: 1, the company refuses to be prospected. NULL: it never said. answered: the day of that answer; checked: the last day it was asked. failed: the times in a row it could not be.
+CREATE TABLE IF NOT EXISTS prospection_oppositions (siren TEXT PRIMARY KEY, opposed INTEGER CHECK (opposed IN (0,1)), answered TEXT NOT NULL, checked TEXT NOT NULL, failed INTEGER NOT NULL DEFAULT 0) STRICT;
 -- From here on, each line belongs to one account. body: the lead as it was, kept when it leaves the public list.
 CREATE TABLE IF NOT EXISTS prospection_follows (
   account TEXT NOT NULL, recipe TEXT NOT NULL, key TEXT NOT NULL, siren TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('contacted','dismissed')),
@@ -57,10 +57,12 @@ export function prospecting(db) {
     if (!day(checked)) throw new ProspectingError('date', 'the day of the answer is missing');
     const today = todayOf(now), on = day(checked) < today ? day(checked) : today; // a day to come would silence every later answer
     // A silence never erases an answer, and of two answers of one day the refusal is kept.
-    run(`INSERT INTO prospection_oppositions VALUES (?1,?2,?3,?3) ON CONFLICT (siren) DO UPDATE SET checked=max(checked, ?3),
+    run(`INSERT INTO prospection_oppositions (siren, opposed, answered, checked) VALUES (?1,?2,?3,?3) ON CONFLICT (siren) DO UPDATE SET checked=max(checked, ?3), failed=0,
       answered=CASE WHEN ?2 IS NOT NULL AND (opposed IS NULL OR ?3>answered OR (?3=answered AND ?2=1)) THEN ?3 ELSE answered END,
       opposed=CASE WHEN ?2 IS NOT NULL AND (opposed IS NULL OR ?3>answered OR (?3=answered AND ?2=1)) THEN ?2 ELSE opposed END`, company(siren), opposed === undefined || opposed === null ? null : opposed ? 1 : 0, on);
   }
+  /** The register could not be asked for this company: it is asked again, after the others. */
+  function noteFailure(siren) { run("INSERT INTO prospection_oppositions (siren, answered, checked, failed) VALUES (?,'','',1) ON CONFLICT (siren) DO UPDATE SET failed=failed+1", company(siren)); }
   const refsOf = l => l.refs ?? l.items.map(i => `${l.siren} ${i.ref}`);
   /** An address reworded gives a site another key: its permits still tell that it is the one followed. Two sites that become one give two. */
   const matching = (follows, lead) => { const R = new Set(refsOf(lead)); return follows.filter(f => f.key === lead.key || refsOf(JSON.parse(f.body)).some(r => R.has(r))).sort((a, b) => (b.key === lead.key) - (a.key === lead.key)); };
@@ -130,15 +132,19 @@ export function prospecting(db) {
       if (!VIEWS.includes(status)) throw new ProspectingError('status', `status: among ${VIEWS.join(', ')}`);
       const lead = find(account, recipe, key, siren, at, now);
       if (refused(account, siren)) throw new ProspectingError('refused', 'this company refused to be contacted');
-      const before = matching(followsOf(account, recipe), lead), same = before.find(f => f.status === status);
+      const before = matching(followsOf(account, recipe), lead);
       if (status === 'contacted' && !before.some(f => f.status === 'contacted') && opposition(siren)) throw new ProspectingError('opposed', 'this company refuses prospecting in the official register');
       whole(() => {
         for (const f of before) run('DELETE FROM prospection_follows WHERE account=? AND recipe=? AND key=?', account, recipe.id, f.key);
         if (status === 'open') return;
-        const kept = (note === undefined ? [...new Set(before.map(f => f.note).filter(Boolean))].join(' / ') : String(note ?? '').trim()).slice(0, 500);
+        // The line acted on, then those it absorbs: their notes are never lost, nor that one was contacted when only a note changes.
+        const own = before.find(f => f.key === key) ?? before[0], others = before.filter(f => f !== own);
+        const mine = note === undefined ? own?.note ?? '' : String(note ?? '').trim().slice(0, 500);
+        const kept = [...new Set([mine, ...others.map(f => f.note)].filter(Boolean))].join(' / ');
+        const said = own?.status === status && others.some(f => f.status === 'contacted') ? 'contacted' : status;
         // A permit once followed stays so, even when it moves to another address.
         const refs = [...new Set([lead, ...before.map(f => JSON.parse(f.body))].flatMap(refsOf))];
-        run('INSERT INTO prospection_follows VALUES (?,?,?,?,?,?,?,?)', account, recipe.id, lead.key, siren, status, kept, same?.at ?? now, JSON.stringify({ ...lead, refs }));
+        run('INSERT INTO prospection_follows VALUES (?,?,?,?,?,?,?,?)', account, recipe.id, lead.key, siren, said, kept, before.find(f => f.status === said)?.at ?? now, JSON.stringify({ ...lead, refs }));
       });
     },
 
@@ -167,8 +173,9 @@ export function prospecting(db) {
     },
 
     noteOpposition,
+    noteFailure,
     /** The companies of the leads whose opposition is unknown or was read before this day. */
-    toCheck: (before, topicsWanted) => all(`SELECT DISTINCT r.siren FROM prospection_records r LEFT JOIN prospection_oppositions o ON o.siren=r.siren WHERE (o.siren IS NULL OR o.checked<?)${topicsWanted ? ` AND r.topic IN (${topicsWanted.map(() => '?').join(',')})` : ''} ORDER BY r.siren`, before, ...(topicsWanted ?? [])).map(r => r.siren),
+    toCheck: (before, topicsWanted) => all(`SELECT DISTINCT r.siren, o.failed FROM prospection_records r LEFT JOIN prospection_oppositions o ON o.siren=r.siren WHERE (o.siren IS NULL OR o.checked<?)${topicsWanted ? ` AND r.topic IN (${topicsWanted.map(() => '?').join(',')})` : ''} ORDER BY coalesce(o.failed, 0), r.siren`, before, ...(topicsWanted ?? [])).map(r => r.siren),
 
     /** Everything held for an account, erased. */
     forget(account) { owner(account); whole(() => { for (const t of ['follows', 'refusals', 'checks']) run(`DELETE FROM prospection_${t} WHERE account=?`, account); }); },

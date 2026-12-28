@@ -148,3 +148,12 @@ test('two sites followed that become one are one line, with both notes', () => {
   const [seen] = see(p, 'a', { view: 'contacted' }).leads; assert.deepEqual(seen.note.split(' / ').sort(), ['deux', 'un']); assert.equal(seen.refs, undefined);
   act(p, l, 'open'); assert.deepEqual(counts(p), [1, 0, 0]);
 });
+
+test('correcting one note after a merge loses neither the other note nor the contact', () => {
+  const p = open(sites(permit(1), permit(2, SAME))), L = see(p).leads, x = L.find(l => l.address.startsWith('1')), y = L.find(l => l.address.startsWith('2'));
+  act(p, x, 'dismissed', 'a', 'un'); act(p, y, 'contacted', 'a', 'd'.repeat(500));
+  p.load(sites(permit(1), permit(2, { ...SAME, address: '1 RUE DES ESSAIS' })), { now: NOW }); p.noteOpposition(x.siren, true, '2026-12-28', NOW);
+  act(p, x, 'dismissed', 'a', 'c'.repeat(500));
+  const r = see(p, 'a', { view: 'contacted' }); assert.deepEqual([r.counts.contacted, r.counts.dismissed], [1, 0]);
+  assert.equal(r.leads[0].note, `${'c'.repeat(500)} / ${'d'.repeat(500)}`);
+});

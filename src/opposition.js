@@ -25,7 +25,7 @@ export async function checkOppositions(service, sirens, { request = fetch, pause
       if (pause) await wait(1000 * Math.min(60, retry || (failures + 1) * 2));
     }
     if (!body) {
-      report.failed++;
+      report.failed++; service.noteFailure(siren);
       if (++failures >= patience) return { ...report, stopped: 'the register does not answer' };
       continue;
     }

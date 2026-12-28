@@ -74,3 +74,11 @@ test('an old answer has to be asked again before a call', () => {
   assert.deepEqual(p.checkCall('a', '900000051', { phone: FIX, person: false }, NOW).reasons, ['opposition_not_checked']);
   assert.deepEqual(checkCall({ phone: MOBILE, consent: true, callsIn30Days: -1 }, NOW).reasons, ['call_history_unknown']);
 });
+
+test('a check stopped by an outage goes on to the end, whatever keeps failing', async () => {
+  const all = Array.from({ length: 30 }, (_, i) => i + 1), p = open(sites(...all.map(n => permit(n)))), bad = new Set([1, 2, 3, 4, 5, 6].map(n => String(900000050 + n)));
+  const request = async url => { const siren = url.match(/q=(\d+)/)[1]; return bad.has(siren) ? { ok: false, status: 400 } : answer({ results: [{ siren, statut_diffusion: 'O', opposition_diffusion_commerciale: false }] }); };
+  const go = () => checkOppositions(p, p.toCheck('2026-12-01'), { request, pause: 0, now: () => NOW });
+  assert.ok((await go()).stopped); assert.equal((await go()).checked, 24);
+  assert.deepEqual(p.toCheck('2026-12-01').sort(), [...bad]);
+});

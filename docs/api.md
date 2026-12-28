@@ -21,9 +21,9 @@ accounts apart. Never take `account` from the page: take it from the session.
 |---|---|
 | `load(feed, { force })` | replaces a list. One that is empty, older, or with less than half of its lines or of the former ones usable is refused and nothing changes; `force` takes the last two |
 | `leads(account, recipe, { at, view, near, limit, offset })` | `view`: `open`, `contacted`, `dismissed`. `limit`: 500 at most. Without `at`, the last two views still work and `counts.open` and `unplaced` are `null` |
-| `follow` | what a person did. Without `note` the former one stays; `null` erases it. A lead follows its permits when their address changes; two sites that become one keep one line and both notes |
+| `follow` | what a person did. Without `note` the former one stays; `null` erases it. A lead follows its permits when their address changes; two sites that become one are joined, with both notes, when a person acts on the new one |
 | `refuse`, `refusals(account)`, `liftRefusal(account, siren)` | a refusal is noted even when the lists have changed. Lifting it does not bring the follow-ups back |
-| `noteOpposition(siren, opposed, day)` | an answer of the official register, learnt otherwise |
+| `noteOpposition(siren, opposed, day)`, `noteFailure(siren)` | an answer of the official register learnt otherwise, or a company it could not be asked for |
 | `toCheck(before, topics)` then `checkOppositions(p, sirens)` | asks the official register, five a second at most, to run apart, once a month. `toCheck` covers the whole country: give `checkOppositions` the companies of your leads first |
 | `checkCall(account, siren, { phone, person, consent, callsIn30Days })` | may this call be made now? Logs the verdict, not the number. An answer older than 90 days has to be asked again |
 | `forget(account)` | erases what is held for an account |
