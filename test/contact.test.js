@@ -62,6 +62,12 @@ test('one company that always fails is passed over, the others are asked', async
   assert.deepEqual(await checkOppositions(p, p.toCheck('2026-12-01'), { request, pause: 0, now: () => NOW }), { checked: 1, opposed: 1, unknown: 0, failed: 1, left: 1 });
 });
 
+test('a few companies in fault at the head of the list do not stop the check', async () => {
+  const p = open(sites(...[1, 2, 3, 4].map(n => permit(n))));
+  const request = async url => (url.includes('900000054') ? answer({ results: [] }) : { ok: false, status: 500 });
+  assert.equal((await checkOppositions(p, p.toCheck('2026-12-01'), { request, pause: 0, now: () => NOW })).checked, 1);
+});
+
 test('an old answer has to be asked again before a call', () => {
   const p = open(sites(permit(1)));
   p.noteOpposition('900000051', false, '2026-06-01');

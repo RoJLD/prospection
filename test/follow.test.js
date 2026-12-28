@@ -101,10 +101,11 @@ test('a note stays until it is written again', () => {
 
 test('a silence or an answer of the same day never erases an opposition', () => {
   const p = open(feed('dechets/entreprises', [company(1, { no_prospecting: true }), company(1, { no_prospecting: false })])), seen = () => see(p, 'a', {}, PARTNERS).leads.length;
+  const LATER = NOW + 60 * 864e5;
   assert.equal(seen(), 0);
-  p.noteOpposition('900000051', null, '2027-02-01'); assert.equal(seen(), 0);
+  p.noteOpposition('900000051', null, '2027-02-01', LATER); assert.equal(seen(), 0);
   p.noteOpposition('900000051', false, '2026-12-28'); assert.equal(seen(), 0);
-  p.noteOpposition('900000051', false, '2026-12-29'); assert.equal(seen(), 1); // a later answer counts, though a silence came after it
+  p.noteOpposition('900000051', false, '2026-12-29', LATER); assert.equal(seen(), 1); // a later answer counts, though a silence came after it
 });
 
 test('a line that cannot be shown still says that its company refuses', () => {
@@ -119,4 +120,31 @@ test('every follow-up can be reached, without giving a place', () => {
   const page = offset => p.leads('a', SITES, { view: 'contacted', limit: 4, offset, now: NOW });
   assert.deepEqual([0, 4, 8].map(o => [page(o).leads.length, page(o).more]), [[4, 5], [4, 1], [1, 0]]);
   assert.equal(new Set([0, 4, 8].flatMap(o => page(o).leads.map(l => l.key))).size, 9); assert.equal(page(0).counts.open, null);
+});
+
+test('the day of an answer is a day, not later than today, and a missing answer is a silence', () => {
+  const p = open(sites(permit(1))), said = () => p.checkCall('a', '900000051', { phone: '04 65 71 00 01', person: false }, NOW).reasons;
+  const note = (o, d) => p.noteOpposition('900000051', o, d, NOW);
+  note(false, '2062-01-01'); assert.deepEqual(said(), []);
+  note(true, '2026-12-28'); assert.deepEqual(said(), ['opposed']);
+  note(false, '2026-12-28T23:00:00Z'); note(undefined, '2026-12-28'); assert.deepEqual(said(), ['opposed']);
+  assert.throws(() => note('no', '2026-12-28'), code('opposition')); assert.throws(() => note(true, 'today'), code('date'));
+});
+
+const SAME = { siren: '900000051' }, counts = p => { const { open: o, contacted, dismissed } = see(p).counts; return [o, contacted, dismissed]; };
+test('a site that splits stays followed whole, whatever is noted since', () => {
+  const p = open(sites(permit(1), permit(2, { ...SAME, address: '1 RUE DES ESSAIS' }))), [l] = see(p).leads;
+  act(p, l, 'dismissed'); p.load(sites(permit(1), permit(2, { ...SAME, address: '9 RUE DES ESSAIS' })), { now: NOW });
+  act(p, l, 'dismissed', 'a', 'note'); assert.deepEqual(counts(p), [0, 0, 1]);
+  act(p, l, 'open'); assert.deepEqual(counts(p), [2, 0, 0]);
+});
+
+test('two sites followed that become one are one line, with both notes', () => {
+  const p = open(sites(permit(1), permit(2, SAME))), [x, y] = see(p).leads;
+  act(p, x, 'contacted', 'a', 'un'); act(p, y, 'dismissed', 'a', 'deux');
+  p.load(sites(permit(1, { address: '5 RUE NEUVE' }), permit(2, { ...SAME, address: '5 RUE NEUVE' })), { now: NOW });
+  const l = see(p, 'b').leads[0]; act(p, l, 'contacted');
+  assert.deepEqual(counts(p), [0, 1, 0]);
+  const [seen] = see(p, 'a', { view: 'contacted' }).leads; assert.deepEqual(seen.note.split(' / ').sort(), ['deux', 'un']); assert.equal(seen.refs, undefined);
+  act(p, l, 'open'); assert.deepEqual(counts(p), [1, 0, 0]);
 });

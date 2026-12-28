@@ -6,7 +6,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 
 /**
  * Asks the register for the companies given, one by one. Only their SIREN is sent.
- * One that keeps failing is passed over; after `patience` failures in a row it stops. What was read is kept: start it again.
+ * One that keeps failing is passed over; after `patience` companies in a row it stops. What was read is kept: start it again.
  */
 export async function checkOppositions(service, sirens, { request = fetch, pause = 200, patience = 5, now = Date.now } = {}) {
   const report = { checked: 0, opposed: 0, unknown: 0, failed: 0, left: sirens.length };
@@ -21,16 +21,19 @@ export async function checkOppositions(service, sirens, { request = fetch, pause
       } catch { /* counted below */ }
       if (Array.isArray(body?.results)) break;
       body = null;
-      if (++failures >= patience) return { ...report, failed: report.failed + 1, stopped: 'the register does not answer' };
-      if (pause) await wait(1000 * Math.min(60, retry || failures * 2));
       if (status >= 400 && status < 500 && status !== 429) break; // this one alone is refused: asking again changes nothing
+      if (pause) await wait(1000 * Math.min(60, retry || (failures + 1) * 2));
     }
-    if (!body) { report.failed++; continue; }
+    if (!body) {
+      report.failed++;
+      if (++failures >= patience) return { ...report, stopped: 'the register does not answer' };
+      continue;
+    }
     failures = 0;
     const x = body.results.find(c => c.siren === siren);
     // A company that hides its data is treated as one that refuses.
     const opposed = !x ? null : x.statut_diffusion && x.statut_diffusion !== 'O' ? true : typeof x.opposition_diffusion_commerciale === 'boolean' ? x.opposition_diffusion_commerciale : null;
-    service.noteOpposition(siren, opposed, paris(now()).date);
+    service.noteOpposition(siren, opposed, paris(now()).date, now());
     report.checked++; report.left--; if (opposed) report.opposed++; if (opposed === null) report.unknown++;
     if (pause) await wait(pause);
   }

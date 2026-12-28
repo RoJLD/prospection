@@ -19,9 +19,9 @@ accounts apart. Never take `account` from the page: take it from the session.
 
 | Call | What for |
 |---|---|
-| `load(feed, { force })` | replaces a list. One that is empty, older or half as long is refused and the former stays; `force` takes the last two |
-| `leads(account, recipe, { at, view, near, limit, offset })` | `view`: `open`, `contacted`, `dismissed`. `limit`: 500 at most. Without `at`, the last two views still work and `counts.open` is `null` |
-| `follow` | what a person did. Without `note` the former one stays; `null` erases it |
+| `load(feed, { force })` | replaces a list. One that is empty, older, or with less than half of its lines or of the former ones usable is refused and nothing changes; `force` takes the last two |
+| `leads(account, recipe, { at, view, near, limit, offset })` | `view`: `open`, `contacted`, `dismissed`. `limit`: 500 at most. Without `at`, the last two views still work and `counts.open` and `unplaced` are `null` |
+| `follow` | what a person did. Without `note` the former one stays; `null` erases it. A lead follows its permits when their address changes; two sites that become one keep one line and both notes |
 | `refuse`, `refusals(account)`, `liftRefusal(account, siren)` | a refusal is noted even when the lists have changed. Lifting it does not bring the follow-ups back |
 | `noteOpposition(siren, opposed, day)` | an answer of the official register, learnt otherwise |
 | `toCheck(before, topics)` then `checkOppositions(p, sirens)` | asks the official register, five a second at most, to run apart, once a month. `toCheck` covers the whole country: give `checkOppositions` the companies of your leads first |
@@ -31,7 +31,7 @@ accounts apart. Never take `account` from the page: take it from the session.
 `checkRecipe`, `checkCall` (without the lead), `lineType`, `kilometres`, `LAW` and `ProspectingError` are exported too.
 
 An expected refusal is a `ProspectingError`; the app writes its own words from its `code`: `refused`, `opposed`, `unknown_lead`,
-`unknown_refusal`, `account`, `siren`, `view`, `status`, `place`, `date`, `recipe`, and for a list `feed`, `topic`, `usage`, `empty`, `older`,
+`unknown_refusal`, `account`, `siren`, `view`, `status`, `place`, `date`, `opposition`, `recipe`, and for a list `feed`, `topic`, `usage`, `empty`, `older`,
 `shrunk`. A company number is always a text of 9 figures.
 
 ## A lead
