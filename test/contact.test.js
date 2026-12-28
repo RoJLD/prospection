@@ -4,10 +4,10 @@ import { checkCall, checkOppositions, lineType } from '../src/index.js';
 import { isHoliday } from '../src/dates.js';
 import { NOW, open, permit, see, sites } from './tools.js';
 
-const at = s => Date.parse(s), FIX = '04 00 00 00 01', MOBILE = '06 00 00 00 01';
+const at = s => Date.parse(s), FIX = '04 65 71 00 01', MOBILE = '06 39 98 00 01';
 
 test('the kind of a line', () => {
-  assert.deepEqual([FIX, '+33 6 00 00 00 01', '0033400000001', '0800000000', '12', null].map(lineType), ['landline', 'mobile', 'landline', 'unknown', 'unknown', 'unknown']);
+  assert.deepEqual([FIX, '+33 6 39 98 00 01', '0033465710001', '0465', '12', null].map(lineType), ['landline', 'mobile', 'landline', 'unknown', 'unknown', 'unknown']);
 });
 
 test('a company on a landline may be called; outside the hours it is a warning', () => {
@@ -35,23 +35,36 @@ test('for a lead, a refusal or an opposition blocks the call, and an unchecked o
   p.noteOpposition(siren, false, '2026-12-28'); assert.equal(p.checkCall('a', siren, call, NOW).allowed, true);
   p.noteOpposition(siren, true, '2026-12-28'); assert.deepEqual(p.checkCall('a', siren, call, NOW).reasons, ['opposed']);
   const kept = p.db.prepare('SELECT * FROM prospection_checks').all();
-  assert.equal(kept.length, 3); assert.ok(!JSON.stringify(kept).includes('00 00 01'));
+  assert.equal(kept.length, 3); assert.ok(!JSON.stringify(kept).includes('71 00 01'));
 });
 
 const answer = body => ({ ok: true, json: async () => body });
 test('the official register is asked by SIREN alone, and its silence stays unknown', async () => {
   const p = open(sites(permit(1), permit(2), permit(3), permit(4))), asked = [];
-  const said = { 900000001: { opposition_diffusion_commerciale: true, statut_diffusion: 'O' }, 900000002: { opposition_diffusion_commerciale: false, statut_diffusion: 'O' }, 900000003: { statut_diffusion: 'P' } };
+  const said = { 900000051: { opposition_diffusion_commerciale: true, statut_diffusion: 'O' }, 900000052: { opposition_diffusion_commerciale: false, statut_diffusion: 'O' }, 900000053: { statut_diffusion: 'P' } };
   const request = async url => { asked.push(url); const siren = url.match(/q=(\d+)/)[1]; return answer({ results: said[siren] ? [{ siren, ...said[siren] }] : [] }); };
   const r = await checkOppositions(p, p.toCheck('2026-12-01'), { request, pause: 0, now: () => NOW });
-  assert.deepEqual(r, { checked: 4, opposed: 2, unknown: 1, left: 0 });
-  assert.deepEqual(see(p).leads.map(l => [l.siren, l.opposed]), [['900000002', false], ['900000004', null]]);
+  assert.deepEqual(r, { checked: 4, opposed: 2, unknown: 1, failed: 0, left: 0 });
+  assert.deepEqual(see(p).leads.map(l => [l.siren, l.opposed]), [['900000052', false], ['900000054', null]]);
   assert.deepEqual(p.toCheck('2026-12-01'), []); assert.ok(asked.every(u => !u.includes('SOCIETE')));
 });
 
 test('a register that fails stops the check, and what was read stays', async () => {
-  const p = open(sites(permit(1), permit(2))); let n = 0;
+  const p = open(sites(...[1, 2, 3, 4, 5].map(n => permit(n)))); let n = 0;
   const request = async url => { if (n++) throw new Error('down'); return answer({ results: [{ siren: url.match(/q=(\d+)/)[1], statut_diffusion: 'O', opposition_diffusion_commerciale: false }] }); };
   const r = await checkOppositions(p, p.toCheck('2026-12-01'), { request, pause: 0, patience: 3, now: () => NOW });
-  assert.equal(r.checked, 1); assert.equal(r.left, 1); assert.match(r.stopped, /does not answer/); assert.equal(p.toCheck('2026-12-01').length, 1);
+  assert.equal(r.checked, 1); assert.equal(r.left, 4); assert.match(r.stopped, /does not answer/); assert.equal(p.toCheck('2026-12-01').length, 4);
+});
+
+test('one company that always fails is passed over, the others are asked', async () => {
+  const p = open(sites(permit(1), permit(2)));
+  const request = async url => (url.includes('900000051') ? { ok: false, status: 400 } : answer({ results: [{ siren: '900000052', statut_diffusion: 'O', opposition_diffusion_commerciale: true }] }));
+  assert.deepEqual(await checkOppositions(p, p.toCheck('2026-12-01'), { request, pause: 0, now: () => NOW }), { checked: 1, opposed: 1, unknown: 0, failed: 1, left: 1 });
+});
+
+test('an old answer has to be asked again before a call', () => {
+  const p = open(sites(permit(1)));
+  p.noteOpposition('900000051', false, '2026-06-01');
+  assert.deepEqual(p.checkCall('a', '900000051', { phone: FIX, person: false }, NOW).reasons, ['opposition_not_checked']);
+  assert.deepEqual(checkCall({ phone: MOBILE, consent: true, callsIn30Days: -1 }, NOW).reasons, ['call_history_unknown']);
 });

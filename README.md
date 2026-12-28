@@ -27,10 +27,13 @@ treat waste. How to write one, and what an app calls: [docs/api.md](docs/api.md)
 - **Public registers alone.** It reads the lists of Aqueduc marked `open`. It scrapes no site.
 - **Companies and public bodies, not persons.** A line without a company number is skipped.
 - **No points without a reason.** An unknown fact earns nothing. What counts against a lead is shown apart.
-- **A refusal is final for the account**, for every site and every recipe. Only the name, the company number and the date are kept.
-- **A company that refuses prospecting in the official register is left out.** One that was not checked says so: `opposed: null`.
+- **A refusal holds for the account**, for every site and every recipe, until a person lifts it (`liftRefusal`). The name, the company number
+  and the date are kept, and the log of checked calls; the follow-ups are erased.
+- **A company that refuses prospecting in the official register is left out.** When nothing is known, it says so:
+  `opposed: null`. A silence never erases an opposition.
 - **Leads are never mixed.** What an account follows, notes or refuses is not seen by another.
-- **A call is refused by default** (`checkCall`): each rule has its source and the day it was read, in `src/contact.js`.
+- **A call to a person, a mobile or a doubtful number is refused by default** (`checkCall`). A company's landline may be called, with
+  warnings. For a lead, an opposition that was not checked blocks the call. The rules and their sources are in `src/contact.js`.
 
 ## Not done, and to settle first
 
@@ -43,7 +46,7 @@ treat waste. How to write one, and what an app calls: [docs/api.md](docs/api.md)
 - Alsace-Moselle and overseas holidays are not known.
 - `dechets/sites` is not read: its lines have no company number, so a refusal could not be remembered.
 
-`data/communes.json`: the centre of each commune, from geo.api.gouv.fr (Licence Ouverte), read on 2026-12-28; `node tools/communes.mjs`
+`data/communes.json`: the centre of each commune, from geo.api.gouv.fr ([Licence Ouverte](https://www.etalab.gouv.fr/licence-ouverte-open-licence)), read on 2026-12-28; `node tools/communes.mjs`
 writes it again. The worksite weights are those of [UberWaste](https://github.com/RoJLD/uberwaste).
 
 ## Licence

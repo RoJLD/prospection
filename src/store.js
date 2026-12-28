@@ -1,5 +1,5 @@
-import { day, paris } from './dates.js';
-import { readFeed } from './feeds.js';
+import { day, daysBetween, paris } from './dates.js';
+import { isSiren, readFeed } from './feeds.js';
 import { keyOf, makeLeads } from './leads.js';
 import { checkRecipe } from './recipe.js';
 import { checkCall } from './contact.js';
@@ -7,12 +7,12 @@ import { ProspectingError } from './errors.js';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS prospection_records (
-  ref TEXT PRIMARY KEY, topic TEXT NOT NULL, siren TEXT NOT NULL, lat REAL, lon REAL, body TEXT NOT NULL
+  topic TEXT NOT NULL, ref TEXT NOT NULL, siren TEXT NOT NULL, lat REAL, lon REAL, body TEXT NOT NULL, PRIMARY KEY (topic, ref)
 ) STRICT;
-CREATE INDEX IF NOT EXISTS prospection_records_topic ON prospection_records(topic, siren);
+CREATE INDEX IF NOT EXISTS prospection_records_siren ON prospection_records(siren);
 CREATE TABLE IF NOT EXISTS prospection_lists (topic TEXT PRIMARY KEY, written_at TEXT NOT NULL, loaded_at INTEGER NOT NULL, rows INTEGER NOT NULL) STRICT;
--- What the official register says: 1, the company refuses to be prospected. NULL: it was asked and did not say.
-CREATE TABLE IF NOT EXISTS prospection_oppositions (siren TEXT PRIMARY KEY, opposed INTEGER CHECK (opposed IN (0,1)), checked TEXT NOT NULL) STRICT;
+-- What the official register says: 1, the company refuses to be prospected. NULL: it never said. answered: the day of that answer; checked: the last day it was asked.
+CREATE TABLE IF NOT EXISTS prospection_oppositions (siren TEXT PRIMARY KEY, opposed INTEGER CHECK (opposed IN (0,1)), answered TEXT NOT NULL, checked TEXT NOT NULL) STRICT;
 -- From here on, each line belongs to one account. body: the lead as it was, kept when it leaves the public list.
 CREATE TABLE IF NOT EXISTS prospection_follows (
   account TEXT NOT NULL, recipe TEXT NOT NULL, key TEXT NOT NULL, siren TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('contacted','dismissed')),
@@ -23,11 +23,14 @@ CREATE TABLE IF NOT EXISTS prospection_refusals (account TEXT NOT NULL, siren TE
 CREATE TABLE IF NOT EXISTS prospection_checks (id INTEGER PRIMARY KEY, account TEXT NOT NULL, siren TEXT NOT NULL, at INTEGER NOT NULL, allowed INTEGER NOT NULL, verdict TEXT NOT NULL) STRICT;
 `;
 const VIEWS = ['open', 'contacted', 'dismissed'];
+const STALE = 90; // days after which a « does not refuse » has to be asked again before a call
+const SHRINK = 0.5; // an edition with less than this share of the former one is taken for a broken file
 
 /** `db` is the app's own SQLite (`node:sqlite`). Each app has its base; in one base, each account sees its own leads alone. */
 export function prospecting(db) {
   db.exec(SCHEMA);
-  const one = (q, ...p) => db.prepare(q).get(...p), all = (q, ...p) => db.prepare(q).all(...p), run = (q, ...p) => db.prepare(q).run(...p);
+  const ready = new Map(), sql = q => { if (!ready.has(q)) { const s = db.prepare(q); s.setReadBigInts(false); ready.set(q, s); } return ready.get(q); };
+  const one = (q, ...p) => sql(q).get(...p), all = (q, ...p) => sql(q).all(...p), run = (q, ...p) => sql(q).run(...p);
   let depth = 0;
   const whole = f => { // a savepoint: it also works inside the app's own transaction
     const name = `prospection_${depth++}`;
@@ -35,22 +38,37 @@ export function prospecting(db) {
     try { const r = f(); db.exec(`RELEASE ${name}`); return r; } catch (e) { db.exec(`ROLLBACK TO ${name}; RELEASE ${name}`); throw e; } finally { depth--; }
   };
   const owner = a => { if (typeof a !== 'string' || !a) throw new ProspectingError('account', 'no account'); return a; };
+  const company = s => { if (!isSiren(s)) throw new ProspectingError('siren', 'a company number is a text of 9 figures'); return s; };
   const opposition = siren => { const o = one('SELECT opposed FROM prospection_oppositions WHERE siren=?', siren)?.opposed; return o === undefined || o === null ? null : o === 1; };
   const refused = (account, siren) => !!one('SELECT 1 FROM prospection_refusals WHERE account=? AND siren=?', account, siren);
-  const recordsOf = (recipe, siren) => {
-    const T = recipe.from.map(() => '?').join(',');
-    return all(`SELECT body FROM prospection_records WHERE topic IN (${T})${siren ? ' AND siren=?' : ''}`, ...recipe.from, ...(siren ? [siren] : [])).map(r => JSON.parse(r.body));
+  const recordsOf = (recipe, { siren, at, radius } = {}) => {
+    const T = `topic IN (${recipe.from.map(() => '?').join(',')})`, from = recipe.from, parsed = L => L.map(r => JSON.parse(r.body));
+    if (siren) return parsed(all(`SELECT body FROM prospection_records WHERE ${T} AND siren=?`, ...from, siren));
+    if (radius === undefined) return parsed(all(`SELECT body FROM prospection_records WHERE ${T}`, ...from));
+    // A square around the place first, with all the lines of its companies; the exact circle comes after.
+    const dLat = radius / 110, dLon = dLat / Math.max(0.01, Math.cos(at.lat * Math.PI / 180));
+    return parsed(all(`SELECT body FROM prospection_records WHERE ${T} AND siren IN (SELECT siren FROM prospection_records WHERE ${T} AND (lat IS NULL OR (lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?)))`,
+      ...from, ...from, at.lat - dLat, at.lat + dLat, at.lon - dLon, at.lon + dLon));
   };
   const todayOf = t => paris(t).date;
 
   function noteOpposition(siren, opposed, checked) {
-    run(`INSERT INTO prospection_oppositions VALUES (?,?,?) ON CONFLICT (siren) DO UPDATE SET opposed=excluded.opposed, checked=excluded.checked WHERE excluded.checked>=checked`, siren, opposed === null ? null : opposed ? 1 : 0, checked);
+    if (!day(checked)) throw new ProspectingError('date', 'the day of the answer is missing');
+    // A silence never erases an answer, and of two answers of one day the refusal is kept.
+    run(`INSERT INTO prospection_oppositions VALUES (?1,?2,?3,?3) ON CONFLICT (siren) DO UPDATE SET checked=max(checked, ?3),
+      answered=CASE WHEN ?2 IS NOT NULL AND (opposed IS NULL OR ?3>answered OR (?3=answered AND ?2=1)) THEN ?3 ELSE answered END,
+      opposed=CASE WHEN ?2 IS NOT NULL AND (opposed IS NULL OR ?3>answered OR (?3=answered AND ?2=1)) THEN ?2 ELSE opposed END`, company(siren), opposed === null ? null : opposed ? 1 : 0, checked);
   }
+  const refsOf = l => l.items.map(i => `${l.siren} ${i.ref}`);
+  /** An address reworded gives a site another key: its permits still tell that it is the one followed. */
+  const followOf = (follows, lead) => { const R = new Set(refsOf(lead)); return follows.find(f => f.key === lead.key) ?? follows.find(f => refsOf(JSON.parse(f.body)).some(r => R.has(r))); };
+  const followsOf = (account, recipe) => all('SELECT * FROM prospection_follows WHERE account=? AND recipe=? ORDER BY at DESC, key', account, recipe.id);
 
   /** The lead of this key as the lists give it now, or as it was kept. Read again here: what a page sends is not believed. */
   function find(account, recipe, key, siren, at, now) {
-    if (typeof key !== 'string' || !/^\d{9}$/.test(siren ?? '')) throw new ProspectingError('unknown_lead', 'no such lead');
-    const L = recordsOf(recipe, siren).filter(r => keyOf(r, recipe.group) === key);
+    company(siren);
+    if (typeof key !== 'string') throw new ProspectingError('unknown_lead', 'no such lead');
+    const L = recordsOf(recipe, { siren }).filter(r => keyOf(r, recipe.group) === key);
     const lead = L.length ? makeLeads(L, { ...recipe, keep: undefined }, { at, today: todayOf(now), near: null }).leads[0] : null;
     if (lead) return lead;
     const kept = one('SELECT body FROM prospection_follows WHERE account=? AND recipe=? AND key=? AND siren=?', account, recipe.id, key, siren);
@@ -59,74 +77,86 @@ export function prospecting(db) {
   }
 
   return {
-    /** Replaces one public list by its new edition. What the accounts follow stays. */
-    load(feed, now = Date.now()) {
-      const { topic, writtenAt, records, skipped } = readFeed(feed);
+    /**
+     * Replaces one public list by its new edition. What the accounts follow stays. An edition that is empty, older than the one
+     * in place or suddenly much shorter is refused, and the former stays; `force` takes the last two all the same.
+     */
+    load(feed, { now = Date.now(), force = false } = {}) {
+      const { topic, writtenAt, records, oppositions, lines } = readFeed(feed);
       if (!records.length) throw new ProspectingError('empty', 'no line of this list can be used: the former one stays');
+      const former = one('SELECT written_at, rows FROM prospection_lists WHERE topic=?', topic);
+      if (!force && former && writtenAt < former.written_at) throw new ProspectingError('older', 'this list is older than the one in place');
+      if (!force && records.length < SHRINK * Math.max(lines, former?.rows ?? 0)) throw new ProspectingError('shrunk', `only ${records.length} lines can be used: the former list stays`);
       return whole(() => {
         run('DELETE FROM prospection_records WHERE topic=?', topic);
-        const put = db.prepare('INSERT OR REPLACE INTO prospection_records VALUES (?,?,?,?,?,?)');
-        for (const { opposed, ...r } of records) {
-          put.run(r.ref, topic, r.siren, r.lat, r.lon, JSON.stringify(r));
-          if (opposed !== null) noteOpposition(r.siren, opposed, r.read ?? day(writtenAt) ?? todayOf(now));
-        }
-        const { rows } = one('SELECT count(*) AS rows FROM prospection_records WHERE topic=?', topic);
-        run('INSERT OR REPLACE INTO prospection_lists VALUES (?,?,?,?)', topic, writtenAt, now, rows);
-        return { topic, loaded: rows, skipped };
+        let loaded = 0;
+        for (const r of records) loaded += Number(run('INSERT OR IGNORE INTO prospection_records VALUES (?,?,?,?,?,?)', topic, r.ref, r.siren, r.lat, r.lon, JSON.stringify(r)).changes);
+        for (const o of oppositions) noteOpposition(o.siren, o.opposed, o.read ?? day(writtenAt) ?? todayOf(now));
+        run('INSERT OR REPLACE INTO prospection_lists VALUES (?,?,?,?)', topic, writtenAt, now, loaded);
+        return { topic, loaded, skipped: lines - loaded };
       });
     },
 
     /** One account's leads for a recipe. `at`: where it works from, { lat, lon }. `near`: its own distance, else the recipe's. */
-    leads(account, recipe, { at, view = 'open', near, limit = 30, now = Date.now() } = {}) {
+    leads(account, recipe, { at, view = 'open', near, limit = 30, offset = 0, now = Date.now() } = {}) {
       owner(account); checkRecipe(recipe);
       if (!VIEWS.includes(view)) throw new ProspectingError('view', `view: among ${VIEWS.join(', ')}`);
-      const radius = near ?? recipe.near_km;
-      if (radius !== undefined && !(Number.isFinite(at?.lat) && Number.isFinite(at?.lon))) throw new ProspectingError('place', 'a distance needs the place it is counted from');
+      const radius = near ?? recipe.near_km, placed = Number.isFinite(at?.lat) && Number.isFinite(at?.lon);
+      if (radius !== undefined && !(Number.isFinite(radius) && radius > 0)) throw new ProspectingError('place', 'a distance is a number above 0');
+      if (radius !== undefined && !placed && view === 'open') throw new ProspectingError('place', 'a distance needs the place it is counted from');
       const lists = recipe.from.map(t => ({ topic: t, ...(one('SELECT written_at, rows FROM prospection_lists WHERE topic=?', t) ?? { written_at: null, rows: 0 }) }));
-      const follows = all('SELECT * FROM prospection_follows WHERE account=? AND recipe=? ORDER BY at DESC, key', account, recipe.id), followed = new Set(follows.map(f => f.key));
-      const no = new Set(all('SELECT siren FROM prospection_refusals WHERE account=?', account).map(r => r.siren)), opposed = new Set(all('SELECT siren FROM prospection_oppositions WHERE opposed=1').map(r => r.siren));
-      const free = recordsOf(recipe).filter(r => !no.has(r.siren) && !opposed.has(r.siren)), made = makeLeads(free, recipe, { at, today: todayOf(now), near: radius });
-      const open = made.leads.filter(l => !followed.has(l.key));
-      const shown = view === 'open' ? open : follows.filter(f => f.status === view).map(f => ({ ...JSON.parse(f.body), status: f.status, note: f.note, at: f.at }));
-      const max = Math.min(500, Math.max(1, Math.trunc(limit) || 30));
+      const follows = followsOf(account, recipe), keys = new Set(follows.map(f => f.key)), refs = new Set(follows.flatMap(f => refsOf(JSON.parse(f.body))));
+      const no = new Set(all('SELECT siren FROM prospection_refusals WHERE account=?', account).map(r => r.siren));
+      let open = null, unplaced = null; // unknown when the place is not given
+      if (placed || radius === undefined) {
+        const opposed = new Set(all('SELECT siren FROM prospection_oppositions WHERE opposed=1').map(r => r.siren));
+        const made = makeLeads(recordsOf(recipe, { at, radius }).filter(r => !no.has(r.siren) && !opposed.has(r.siren)), recipe, { at: placed ? at : undefined, today: todayOf(now), near: radius });
+        open = made.leads.filter(l => !keys.has(l.key) && !refsOf(l).some(r => refs.has(r))); unplaced = made.unplaced;
+      }
+      const shown = view === 'open' ? open : follows.filter(f => f.status === view).map(f => ({ ...JSON.parse(f.body), key: f.key, status: f.status, note: f.note, at: f.at }));
+      const max = Math.min(500, Math.max(1, Math.trunc(limit) || 30)), first = Math.max(0, Math.trunc(offset) || 0);
       return {
-        view, lists, unplaced: made.unplaced, counts: { open: open.length, contacted: follows.filter(f => f.status === 'contacted').length, dismissed: follows.filter(f => f.status === 'dismissed').length, refused: no.size },
-        // true: it refuses to be prospected. false: it does not. null: not checked, and the screen must say so.
-        leads: shown.slice(0, max).map(l => ({ ...l, opposed: opposition(l.siren) })), more: Math.max(0, shown.length - max),
+        view, lists, unplaced, counts: { open: open?.length ?? null, contacted: follows.filter(f => f.status === 'contacted').length, dismissed: follows.filter(f => f.status === 'dismissed').length, refused: no.size },
+        // true: it refuses to be prospected. false: it does not. null: nothing is known, and the screen must say so.
+        leads: shown.slice(first, first + max).map(l => ({ ...l, opposed: opposition(l.siren) })), more: Math.max(0, shown.length - first - max),
       };
     },
 
-    /** Notes what a person did: 'contacted', 'dismissed', or 'open' to put the lead back in the list. */
-    follow(account, recipe, { key, siren, status, note = '', at }, now = Date.now()) {
+    /** Notes what a person did: 'contacted', 'dismissed', or 'open' to put the lead back in the list. Without `note` the former one stays. */
+    follow(account, recipe, { key, siren, status, note, at }, now = Date.now()) {
       owner(account); checkRecipe(recipe);
       if (!VIEWS.includes(status)) throw new ProspectingError('status', `status: among ${VIEWS.join(', ')}`);
       const lead = find(account, recipe, key, siren, at, now);
       if (refused(account, siren)) throw new ProspectingError('refused', 'this company refused to be contacted');
-      if (status === 'open') { run('DELETE FROM prospection_follows WHERE account=? AND recipe=? AND key=?', account, recipe.id, key); return; }
-      const already = one('SELECT status FROM prospection_follows WHERE account=? AND recipe=? AND key=?', account, recipe.id, key)?.status;
-      if (status === 'contacted' && already !== 'contacted' && opposition(siren)) throw new ProspectingError('opposed', 'this company refuses prospecting in the official register');
-      run(`INSERT INTO prospection_follows VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (account, recipe, key) DO UPDATE SET at=CASE WHEN status=excluded.status THEN at ELSE excluded.at END, status=excluded.status, note=excluded.note, body=excluded.body`,
-        account, recipe.id, key, siren, status, String(note).trim().slice(0, 500), now, JSON.stringify(lead));
+      const before = followOf(followsOf(account, recipe), lead);
+      if (status === 'contacted' && before?.status !== 'contacted' && opposition(siren)) throw new ProspectingError('opposed', 'this company refuses prospecting in the official register');
+      whole(() => {
+        if (before) run('DELETE FROM prospection_follows WHERE account=? AND recipe=? AND key=?', account, recipe.id, before.key);
+        if (status === 'open') return;
+        const kept = note === undefined ? before?.note ?? '' : String(note ?? '').trim().slice(0, 500);
+        run('INSERT INTO prospection_follows VALUES (?,?,?,?,?,?,?,?)', account, recipe.id, lead.key, siren, status, kept, before?.status === status ? before.at : now, JSON.stringify(lead));
+      });
     },
 
-    /** The company said no: it leaves every list of this account, whatever the recipe or the site, and does not come back. */
-    refuse(account, recipe, { key, siren }, now = Date.now()) {
-      owner(account); checkRecipe(recipe);
-      const { name } = find(account, recipe, key, siren, undefined, now);
+    /** The company said no: it leaves every list of this account, whatever the recipe or the site. It is always noted, even when the lists have changed since. */
+    refuse(account, { siren, name }, now = Date.now()) {
+      owner(account); company(siren);
+      const said = one('SELECT body FROM prospection_records WHERE siren=? LIMIT 1', siren) ?? one('SELECT body FROM prospection_follows WHERE account=? AND siren=? LIMIT 1', account, siren);
       whole(() => {
-        run('INSERT INTO prospection_refusals VALUES (?,?,?,?) ON CONFLICT DO NOTHING', account, siren, name, now);
+        run('INSERT INTO prospection_refusals VALUES (?,?,?,?) ON CONFLICT DO NOTHING', account, siren, said ? JSON.parse(said.body).name : String(name ?? '').trim().slice(0, 300), now);
         run('DELETE FROM prospection_follows WHERE account=? AND siren=?', account, siren);
       });
     },
     refusals: account => all('SELECT siren, name, at FROM prospection_refusals WHERE account=? ORDER BY at DESC, siren', owner(account)).map(r => ({ ...r })),
     /** For a refusal noted by mistake. */
-    liftRefusal(account, siren) { if (!run('DELETE FROM prospection_refusals WHERE account=? AND siren=?', owner(account), siren).changes) throw new ProspectingError('unknown_refusal', 'no such refusal'); },
+    liftRefusal(account, siren) { if (!run('DELETE FROM prospection_refusals WHERE account=? AND siren=?', owner(account), company(siren)).changes) throw new ProspectingError('unknown_refusal', 'no such refusal'); },
 
     /** Checks a call before a person makes it, and keeps the verdict without the number. It calls no one. */
     checkCall(account, siren, call, now = Date.now()) {
-      const v = checkCall(call, now), o = opposition(siren);
-      if (refused(owner(account), siren)) v.reasons.push('refused');
-      if (o) v.reasons.push('opposed'); else if (o === null) v.reasons.push('opposition_not_checked');
+      owner(account); company(siren);
+      const v = checkCall(call, now), o = one('SELECT opposed, answered FROM prospection_oppositions WHERE siren=?', siren);
+      if (refused(account, siren)) v.reasons.push('refused');
+      if (o?.opposed === 1) v.reasons.push('opposed'); else if (o?.opposed !== 0 || daysBetween(o.answered, todayOf(now)) > STALE) v.reasons.push('opposition_not_checked');
       v.allowed = !v.reasons.length;
       run('INSERT INTO prospection_checks (account, siren, at, allowed, verdict) VALUES (?,?,?,?,?)', account, siren, now, v.allowed ? 1 : 0, JSON.stringify(v));
       return v;

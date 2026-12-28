@@ -11,7 +11,7 @@ const at = communeCentre('69266');         // or the exact { lat, lon } of the d
 const { leads, counts, more, unplaced, lists } = p.leads(account, recipe, { at, view: 'open', near: 30, limit: 30 });
 
 p.follow(account, recipe, { key, siren, at, status: 'contacted', note });   // or 'dismissed', or 'open' to put it back
-p.refuse(account, recipe, { key, siren });                                  // the company said no
+p.refuse(account, { siren, name });                                         // the company said no
 ```
 
 `account` is the organisation that prospects, not the person. **The app checks who may act for it**; the library only keeps
@@ -19,15 +19,20 @@ accounts apart. Never take `account` from the page: take it from the session.
 
 | Call | What for |
 |---|---|
-| `load(feed)` | replaces a list. An empty or broken one is refused and the former stays |
-| `leads(account, recipe, { at, view, near, limit })` | `view`: `open`, `contacted`, `dismissed` |
-| `follow`, `refuse`, `refusals(account)`, `liftRefusal(account, siren)` | what a person did |
-| `toCheck(before, topics)` then `checkOppositions(p, sirens)` | asks the official register; five a second, to run apart, once a month |
-| `checkCall(account, siren, { phone, person, consent, callsIn30Days })` | may this call be made now? Logs the verdict, not the number |
+| `load(feed, { force })` | replaces a list. One that is empty, older or half as long is refused and the former stays; `force` takes the last two |
+| `leads(account, recipe, { at, view, near, limit, offset })` | `view`: `open`, `contacted`, `dismissed`. `limit`: 500 at most. Without `at`, the last two views still work and `counts.open` is `null` |
+| `follow` | what a person did. Without `note` the former one stays; `null` erases it |
+| `refuse`, `refusals(account)`, `liftRefusal(account, siren)` | a refusal is noted even when the lists have changed. Lifting it does not bring the follow-ups back |
+| `noteOpposition(siren, opposed, day)` | an answer of the official register, learnt otherwise |
+| `toCheck(before, topics)` then `checkOppositions(p, sirens)` | asks the official register, five a second at most, to run apart, once a month. `toCheck` covers the whole country: give `checkOppositions` the companies of your leads first |
+| `checkCall(account, siren, { phone, person, consent, callsIn30Days })` | may this call be made now? Logs the verdict, not the number. An answer older than 90 days has to be asked again |
 | `forget(account)` | erases what is held for an account |
 
-An expected refusal is a `ProspectingError` with a stable `code`: `refused`, `opposed`, `unknown_lead`, `place`, `recipe`, `empty`...
-The app writes its own words.
+`checkRecipe`, `checkCall` (without the lead), `lineType`, `kilometres`, `LAW` and `ProspectingError` are exported too.
+
+An expected refusal is a `ProspectingError`; the app writes its own words from its `code`: `refused`, `opposed`, `unknown_lead`,
+`unknown_refusal`, `account`, `siren`, `view`, `status`, `place`, `date`, `recipe`, and for a list `feed`, `topic`, `usage`, `empty`, `older`,
+`shrunk`. A company number is always a text of 9 figures.
 
 ## A lead
 
@@ -36,7 +41,7 @@ The app writes its own words.
 | `key`, `siren` | to give back to `follow` and `refuse` |
 | `name`, `address`, `postcode`, `town`, `lat`, `lon` | `place` says `address` (exact) or `commune` (its centre) |
 | `distance_km`, `points`, `reasons`, `cautions` | the reasons are the recipe's own words, to show as they are |
-| `opposed` | `false`: may be prospected. `true`: refuses. `null`: **not checked, the screen must say so** |
+| `opposed` | `false`: may be prospected. `true`: refuses. `null`: not checked, or the register did not say: **the screen must say so** |
 | `items` | the lines behind it, each with its `source` and its date (`dated`): show both |
 | `status`, `note`, `at` | in the views `contacted` and `dismissed` |
 
@@ -55,18 +60,5 @@ A JSON file the app keeps. An unknown key is refused.
 | `keep` | optional: only what meets one of these conditions |
 | `rules` | `when`, `points` (below 0 for a caution), `reason`, and `set`: in a set, only the first rule met counts |
 
-Conditions: a value, a list of values, or `{ "min": , "max": }`. All of them must hold, on one same permit. Facts: `type`, `size`,
+Conditions: a value, a list of values, or `{ "min": , "max": }`. All of them must hold, on one same permit. An unknown fact, or a date to come, meets no condition. Facts: `type`, `size`,
 `age_days`, `begun`, `distance_km`, `naf`, `company_age_days`, `establishments`, `national_copies`, `community_copies`, `light_copies`.
-
-## For UberWaste
-
-Its « Pistes » screen already does this with its own code (`src/pistes.js`, `src/oppositions.js`). Nothing forces a change. If it moves:
-
-| Today | Here |
-|---|---|
-| `rang`, `TYPES` | `recipes/skip-hire-worksites.json`; same points and reasons, checked on real permits around Villeurbanne |
-| tables `chantiers`, `pistes`, `refus`, `oppositions` | `prospection_*`; the follow-ups and refusals have to be copied by a migration |
-| `contactee`, `sans_interet` | `contacted`, `dismissed` |
-
-What it gains: several permits of a company at one address become one lead, a refusal also holds for other recipes, and partners
-come from the same calls. What stays its own: rights, zone settings, screen, and « Loueurs à démarcher », fed by files of its own.

@@ -26,7 +26,7 @@ export function checkCall({ phone, person, consent = false, callsIn30Days }, now
   else {
     if (!open) reasons.push('outside_legal_hours');
     if (date >= LAW.consent.from && consent !== true) reasons.push('consent_required');
-    if (!Number.isInteger(callsIn30Days)) reasons.push('call_history_unknown');
+    if (!Number.isInteger(callsIn30Days) || callsIn30Days < 0) reasons.push('call_history_unknown');
     else if (callsIn30Days >= LAW.monthly.calls) reasons.push('too_many_calls');
   }
   return { allowed: !reasons.length, regime, reasons, warnings };

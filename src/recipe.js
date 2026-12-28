@@ -26,7 +26,7 @@ export function checkRecipe(r) {
   if (typeof r.title !== 'string' || !r.title.trim()) stop('title is missing');
   if (!Array.isArray(r.from) || !r.from.length || r.from.some(t => !topics.includes(t))) stop(`from: among ${topics.join(', ')}`);
   if (!['site', 'company'].includes(r.group)) stop('group is « site » or « company »');
-  if (r.near_km !== undefined && !(r.near_km > 0)) stop('near_km is a distance');
+  if (r.near_km !== undefined && !(Number.isFinite(r.near_km) && r.near_km > 0)) stop('near_km is a distance');
   if (r.keep !== undefined) { if (!Array.isArray(r.keep) || !r.keep.length) stop('keep is a list'); r.keep.forEach((w, i) => checkWhen(w, `keep[${i}]`)); }
   if (!Array.isArray(r.rules) || !r.rules.length) stop('rules is a list');
   r.rules.forEach((x, i) => {

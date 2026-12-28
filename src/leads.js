@@ -4,11 +4,19 @@ import { holds, score } from './score.js';
 
 const plain = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 /** Two permits of one company at one address are one lead. Without an address nothing says they are the same place. */
-export const keyOf = (r, group) => (group === 'company' ? r.siren : plain(r.address) ? `${r.siren}/${r.commune || r.postcode}/${plain(r.address)}` : r.ref);
+export const keyOf = (r, group) => (group === 'company' ? r.siren : plain(r.address) ? `${r.siren}/${r.commune || r.postcode}/${plain(r.address)}` : `${r.siren}/${r.ref}`);
 
 const known = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null && v !== ''));
+const age = (date, today) => (date && date <= today ? daysBetween(date, today) : null); // a date to come is a mistake or a plan: no age
 function testable(f, distance, today) {
-  return { ...f, distance_km: distance, age_days: f.since ? daysBetween(f.since, today) : null, begun: 'granted' in f ? !!f.begun : null, company_age_days: f.created ? daysBetween(f.created, today) : null };
+  const begun = f.begun && f.begun <= today ? f.begun : null;
+  return { ...f, distance_km: distance, age_days: age(begun ?? f.granted, today), begun: 'granted' in f ? !!begun : null, company_age_days: age(f.created, today) };
+}
+
+/** What the rules are tried on: each permit by itself, with what the other lists say of its company. */
+function membersOf(L) {
+  const permits = L.filter(r => 'granted' in r.facts), about = Object.assign({}, ...L.filter(r => !permits.includes(r)).reverse().map(r => known(r.facts)));
+  return permits.length ? [...(permits.length < L.length ? [about] : []), ...permits.map(r => ({ ...about, ...r.facts }))] : [about];
 }
 
 /** Records of any of the recipe's lists, made into leads: grouped, placed, filtered, ranked. */
@@ -20,8 +28,7 @@ export function makeLeads(records, recipe, { at, today, near = recipe.near_km })
     L.sort((a, b) => recipe.from.indexOf(a.topic) - recipe.from.indexOf(b.topic) || (a.ref < b.ref ? -1 : 1));
     // A company whose first list has no place takes it from the next one.
     const first = L[0], placed = L.find(r => r.lat !== null), distance = at && placed ? kilometres(at, placed) : null;
-    const all = recipe.group === 'company' ? [Object.assign({}, ...[...L].reverse().map(r => known(r.facts)))] : L.map(r => r.facts);
-    const members = all.map(f => testable(f, distance, today));
+    const members = membersOf(L).map(f => testable(f, distance, today));
     if (recipe.keep && !members.some(m => recipe.keep.some(w => holds(m, w)))) continue;
     if (near !== null && near !== undefined && distance === null) { counts.unplaced++; continue; }
     if (near !== null && near !== undefined && distance > near) continue;
