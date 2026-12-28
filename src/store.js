@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS prospection_checks (id INTEGER PRIMARY KEY, account T
 `;
 const VIEWS = ['open', 'contacted', 'dismissed'];
 const STALE = 90; // days after which a « does not refuse » has to be asked again before a call
+const NOTE = 4000;
 const SHRINK = 0.5; // an edition with less than this share of the former one is taken for a broken file
 
 /** `db` is the app's own SQLite (`node:sqlite`). Each app has its base; in one base, each account sees its own leads alone. */
@@ -57,9 +58,9 @@ export function prospecting(db) {
     if (!day(checked)) throw new ProspectingError('date', 'the day of the answer is missing');
     const today = todayOf(now), on = day(checked) < today ? day(checked) : today; // a day to come would silence every later answer
     // A silence never erases an answer, and of two answers of one day the refusal is kept.
-    run(`INSERT INTO prospection_oppositions (siren, opposed, answered, checked) VALUES (?1,?2,?3,?3) ON CONFLICT (siren) DO UPDATE SET checked=max(checked, ?3), failed=0,
-      answered=CASE WHEN ?2 IS NOT NULL AND (opposed IS NULL OR ?3>answered OR (?3=answered AND ?2=1)) THEN ?3 ELSE answered END,
-      opposed=CASE WHEN ?2 IS NOT NULL AND (opposed IS NULL OR ?3>answered OR (?3=answered AND ?2=1)) THEN ?2 ELSE opposed END`, company(siren), opposed === undefined || opposed === null ? null : opposed ? 1 : 0, on);
+    run(`INSERT INTO prospection_oppositions (siren, opposed, answered, checked) VALUES (:siren,:said,:day,:day) ON CONFLICT (siren) DO UPDATE SET checked=max(checked, :day), failed=0,
+      answered=CASE WHEN :said IS NOT NULL AND (opposed IS NULL OR :day>answered OR (:day=answered AND :said=1)) THEN :day ELSE answered END,
+      opposed=CASE WHEN :said IS NOT NULL AND (opposed IS NULL OR :day>answered OR (:day=answered AND :said=1)) THEN :said ELSE opposed END`, { siren: company(siren), said: opposed === undefined || opposed === null ? null : opposed ? 1 : 0, day: on });
   }
   /** The register could not be asked for this company: it is asked again, after the others. */
   function noteFailure(siren) { run("INSERT INTO prospection_oppositions (siren, answered, checked, failed) VALUES (?,'','',1) ON CONFLICT (siren) DO UPDATE SET failed=failed+1", company(siren)); }
@@ -130,6 +131,7 @@ export function prospecting(db) {
     follow(account, recipe, { key, siren, status, note, at }, now = Date.now()) {
       owner(account); checkRecipe(recipe);
       if (!VIEWS.includes(status)) throw new ProspectingError('status', `status: among ${VIEWS.join(', ')}`);
+      if (typeof note === 'string' && note.length > NOTE) throw new ProspectingError('note', `a note has ${NOTE} characters at most`); // refused rather than cut
       const lead = find(account, recipe, key, siren, at, now);
       if (refused(account, siren)) throw new ProspectingError('refused', 'this company refused to be contacted');
       const before = matching(followsOf(account, recipe), lead);
@@ -139,7 +141,7 @@ export function prospecting(db) {
         if (status === 'open') return;
         // The line acted on, then those it absorbs: their notes are never lost, nor that one was contacted when only a note changes.
         const own = before.find(f => f.key === key) ?? before[0], others = before.filter(f => f !== own);
-        const mine = note === undefined ? own?.note ?? '' : String(note ?? '').trim().slice(0, 500);
+        const mine = note === undefined ? own?.note ?? '' : String(note ?? '').trim();
         const kept = [...new Set([mine, ...others.map(f => f.note)].filter(Boolean))].join(' / ');
         const said = own?.status === status && others.some(f => f.status === 'contacted') ? 'contacted' : status;
         // A permit once followed stays so, even when it moves to another address.

@@ -31,7 +31,7 @@ accounts apart. Never take `account` from the page: take it from the session.
 `checkRecipe`, `checkCall` (without the lead), `lineType`, `kilometres`, `LAW` and `ProspectingError` are exported too.
 
 An expected refusal is a `ProspectingError`; the app writes its own words from its `code`: `refused`, `opposed`, `unknown_lead`,
-`unknown_refusal`, `account`, `siren`, `view`, `status`, `place`, `date`, `opposition`, `recipe`, and for a list `feed`, `topic`, `usage`, `empty`, `older`,
+`unknown_refusal`, `account`, `siren`, `view`, `status`, `place`, `date`, `opposition`, `note` (over 4,000 characters), `recipe`, and for a list `feed`, `topic`, `usage`, `empty`, `older`,
 `shrunk`. A company number is always a text of 9 figures.
 
 ## A lead
