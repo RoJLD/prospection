@@ -97,7 +97,7 @@ test('a note stays until it is written again', () => {
   const p = open(sites(permit(1))), [l] = see(p).leads, note = () => see(p, 'a', { view: 'dismissed' }).leads[0].note;
   act(p, l, 'contacted', 'a', 'rappeler'); act(p, l, 'dismissed'); assert.equal(note(), 'rappeler');
   act(p, l, 'dismissed', 'a', null); assert.equal(note(), '');
-  assert.throws(() => act(p, l, 'dismissed', 'a', 'x'.repeat(4001)), code('note'));
+  act(p, l, 'dismissed', 'a', 'y'.repeat(4000)); assert.throws(() => act(p, l, 'dismissed', 'a', 'x'.repeat(4001)), code('note')); assert.equal(note(), 'y'.repeat(4000));
 });
 
 test('a silence or an answer of the same day never erases an opposition', () => {
